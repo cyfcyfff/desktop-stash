@@ -1,0 +1,7 @@
+.build/
+dist/
+temp/
+.DS_Store
+*.dmg
+xcuserdata/
+.swiftpm/
