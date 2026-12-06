@@ -15,6 +15,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
     @Published var isFloatingSummoned: Bool = false
     @Published var isBatchOrganizePresented: Bool = false
     @Published var isSettingsPresented: Bool = false
+    @Published var isBackCardEditorPresented: Bool = false
     @Published var isRecordingHotKey: Bool = false
     @Published var cardDescriptor: StashCardDescriptor
 
@@ -88,11 +89,24 @@ final class DesktopWindowController: NSObject, ObservableObject {
         installObservers()
         installLocalKeyMonitor()
 
-        // 首次记录默认锚点并展示折叠胶囊
+        // 首次记录默认锚点并展示折叠胶囊；若上次锁定了图钉则直接展开贴合在桌面层（记忆正/背面状态）
         if store.collapsedOrigin == nil {
             store.collapsedOrigin = CodablePoint(x: initialOrigin.x, y: initialOrigin.y)
         }
-        win.orderFrontRegardless()
+        if store.isPinned {
+            let activeScreen = Self.targetScreen(for: initialFrame, fallback: NSScreen.screens.first)
+            let expandedRect = Self.expandedFrame(
+                fromCollapsedOrigin: initialOrigin,
+                collapsedSize: collapsedSize,
+                expandedSize: currentExpandedSize(on: activeScreen),
+                on: activeScreen
+            )
+            isExpanded = true
+            win.setFrame(expandedRect, display: true)
+            win.orderFrontRegardless()
+        } else {
+            win.orderFrontRegardless()
+        }
     }
 
     deinit {
@@ -151,6 +165,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
         QuickLookCoordinator.shared.closeIfVisible()
         isBatchOrganizePresented = false
         isSettingsPresented = false
+        isBackCardEditorPresented = false
         isExpanded = false
         isFloatingSummoned = false
         window.level = desktopIconLevel
@@ -356,6 +371,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
         QuickLookCoordinator.shared.closeIfVisible()
         isBatchOrganizePresented = false
         isSettingsPresented = false
+        isBackCardEditorPresented = false
         window.orderOut(nil)
         window.close()
     }
@@ -494,7 +510,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
 
     private func handleWindowResignFocus() {
         guard isExpanded, !isAnimatingFrame else { return }
-        if isBatchOrganizePresented || isSettingsPresented || isRecordingHotKey || QuickLookCoordinator.shared.isPanelVisible {
+        if isBatchOrganizePresented || isSettingsPresented || isBackCardEditorPresented || isRecordingHotKey || QuickLookCoordinator.shared.isPanelVisible {
             return
         }
 
@@ -504,7 +520,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
             if self.window.isKeyWindow || self.window.attachedSheet != nil || !self.window.sheets.isEmpty {
                 return
             }
-            if self.isBatchOrganizePresented || self.isSettingsPresented || QuickLookCoordinator.shared.isPanelVisible {
+            if self.isBatchOrganizePresented || self.isSettingsPresented || self.isBackCardEditorPresented || QuickLookCoordinator.shared.isPanelVisible {
                 return
             }
 
@@ -524,7 +540,7 @@ final class DesktopWindowController: NSObject, ObservableObject {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             guard self.window.isKeyWindow, self.isExpanded else { return event }
-            if self.isBatchOrganizePresented || self.isSettingsPresented || self.isRecordingHotKey {
+            if self.isBatchOrganizePresented || self.isSettingsPresented || self.isBackCardEditorPresented || self.isRecordingHotKey {
                 return event
             }
 
@@ -555,6 +571,17 @@ final class DesktopWindowController: NSObject, ObservableObject {
                 return event
             }
 
+            if event.keyCode == 11 && event.modifierFlags.contains(.command) { // Cmd+B -> 3D 翻转正反面
+                QuickLookCoordinator.shared.closeIfVisible()
+                self.store.toggleFlipSide()
+                return nil
+            }
+
+            // 背面名片态不触发正面文件快捷键
+            guard !self.store.isFlippedToBack else {
+                return event
+            }
+
             if event.keyCode == 49 { // Space -> QuickLook
                 if let selected = self.selectedBrowserItem() {
                     QuickLookCoordinator.shared.togglePreview(for: selected.url)
@@ -565,9 +592,11 @@ final class DesktopWindowController: NSObject, ObservableObject {
                     self.openBrowserItem(selected)
                     return nil
                 }
-            } else if event.keyCode == 51 && event.modifierFlags.contains(.command) { // Cmd+Delete -> 移回桌面
-                if let selected = self.selectedBrowserItem(), let stashedID = selected.stashedItemID {
-                    self.store.unstash(itemID: stashedID)
+            } else if event.keyCode == 51 && event.modifierFlags.contains(.command) { // Cmd+Delete -> 安全移到废纸篓（仅作用于明确选中项）
+                if let selectedID = self.store.selectedBrowserItemID,
+                   let selected = self.store.browserItems.first(where: { $0.id == selectedID }) {
+                    QuickLookCoordinator.shared.closeIfVisible()
+                    self.store.trashItem(at: selected.url)
                     return nil
                 }
             }

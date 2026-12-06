@@ -19,7 +19,11 @@
    - 支持虚拟分组标签自定义增删改与鼠标滚轮左右浏览分类，支持把文件直接拖到分组标签上归类；
    - 即时搜索支持文件名、中文全拼及拼音首字母（例如输入 `sn` 匹配 `收纳`）；
    - 双击文件夹直接调用访达（Finder）前置打开，支持 `Space` 原生 QuickLook 预览、拖出文件到微信/飞书等外部应用、右键在终端打开、复制完整路径，以及空闲自动隐藏的悬浮滚动条。
-5. **菜单栏常驻与安全兜底**
+5. **3D 翻转背面名片**
+   - 展开面板后按 **`⌘B`**，或点击右上角翻转按钮，卡片会做一次正反面都正向的 3D 翻转；
+   - 背面是每张卡片独立的名片：名称、副标题、简介、头像、毛玻璃 / 渐变 / 自定义背景，以及可点击复制的标签；
+   - 正反面状态会随卡片记住，双击背面空白处翻回文件面板。
+6. **菜单栏常驻与安全兜底**
    - 隐藏底部 Dock 图标，极低内存常驻顶部菜单栏；
    - 菜单栏提供所有桌面卡片快速切换、「在桌面壁纸显示原生图标」「恢复桌面壁纸原生图标」「恢复桌面壁纸图标并退出」。
 
@@ -27,7 +31,7 @@
 
 系统要求：macOS 14 及以上，Apple Silicon（arm64）。
 
-1. 从 [Releases](https://github.com/cyfcyfff/desktop-stash/releases) 下载 `DesktopStash-1.0.0-arm64.dmg`。
+1. 从 [Releases](https://github.com/cyfcyfff/desktop-stash/releases) 下载 `DesktopStash-1.1.0-arm64.dmg`。
 2. 打开镜像，把「桌面收纳」拖进「应用程序」。
 3. 安装包使用本机 ad-hoc 签名，尚未经过 Apple 公证。首次打开时，在「应用程序」里按住 Control 点按「桌面收纳」，选择「打开」。若系统仍提示已损坏，在终端执行：
 
@@ -44,7 +48,7 @@ swift run DesktopStashVerify
 # 2. 编译并打包生成 dist/桌面收纳.app
 bash scripts/build_app.sh
 
-# 3. 生成 dist/DesktopStash-1.0.0-arm64.dmg
+# 3. 生成 dist/DesktopStash-1.1.0-arm64.dmg
 bash scripts/make_dmg.sh
 
 # 4. 启动应用（也可拖入 /Applications 使用）

@@ -2,25 +2,30 @@ import AppKit
 import DesktopStashCore
 import SwiftUI
 
-/// 高性能系统图标缓存加载器，确保网格展示原生 Finder 图标质感
+/// 轻量化系统图标缓存加载器：使用 NSCache 自动响应系统内存回收，并按目标 Retina 尺寸光栅化去除冗余 1024px 图层
 @MainActor
 enum SystemIconLoader {
-    private static var cache: [String: NSImage] = [:]
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 120
+        return c
+    }()
 
     static func icon(for url: URL, size: CGFloat = 64) -> NSImage {
-        let key = "\(url.path)|\(Int(size))"
-        if let cached = cache[key] {
+        let key = "\(url.path)|\(Int(size))" as NSString
+        if let cached = cache.object(forKey: key) {
             return cached
         }
-        let img = NSWorkspace.shared.icon(forFile: url.path)
-        let copy = (img.copy() as? NSImage) ?? img
-        copy.size = NSSize(width: size, height: size)
+        let rawIcon = NSWorkspace.shared.icon(forFile: url.path)
+        let targetSize = NSSize(width: size, height: size)
 
-        if cache.count > 500 {
-            cache.removeAll(keepingCapacity: true)
+        // 按 2x Retina 分辨率精确生成单层位图，清晰度 100% 一致且内存占用大幅降低
+        let rendered = NSImage(size: targetSize, flipped: false) { rect in
+            rawIcon.draw(in: rect, from: .zero, operation: .copy, fraction: 1.0)
+            return true
         }
-        cache[key] = copy
-        return copy
+        cache.setObject(rendered, forKey: key)
+        return rendered
     }
 }
 
@@ -28,46 +33,66 @@ enum SystemIconLoader {
 struct ItemCollectionView: View {
     @ObservedObject var store: DesktopStashStore
     @ObservedObject var controller: DesktopWindowController
+    var onCreateFolder: (() -> Void)? = nil
+    var onCreateFile: (() -> Void)? = nil
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 84, maximum: 112), spacing: 10)
     ]
 
     var body: some View {
-        if store.browserItems.isEmpty {
-            emptyStateView
-        } else {
-            AutoHidingVerticalScrollView {
-                if store.viewMode == .grid {
-                    LazyVGrid(columns: gridColumns, spacing: 14) {
-                        ForEach(store.browserItems) { item in
-                            GridItemTile(
-                                item: item,
-                                isSelected: store.selectedBrowserItemID == item.id,
-                                store: store,
-                                controller: controller
-                            )
+        Group {
+            if store.browserItems.isEmpty {
+                emptyStateView
+            } else {
+                AutoHidingVerticalScrollView {
+                    if store.viewMode == .grid {
+                        LazyVGrid(columns: gridColumns, spacing: 14) {
+                            ForEach(store.browserItems) { item in
+                                GridItemTile(
+                                    item: item,
+                                    isSelected: store.selectedBrowserItemID == item.id,
+                                    store: store,
+                                    controller: controller
+                                )
+                            }
                         }
-                    }
-                    .padding(14)
-                } else {
-                    LazyVStack(spacing: 4) {
-                        ForEach(store.browserItems) { item in
-                            ListItemRow(
-                                item: item,
-                                isSelected: store.selectedBrowserItemID == item.id,
-                                store: store,
-                                controller: controller
-                            )
+                        .padding(14)
+                    } else {
+                        LazyVStack(spacing: 4) {
+                            ForEach(store.browserItems) { item in
+                                ListItemRow(
+                                    item: item,
+                                    isSelected: store.selectedBrowserItemID == item.id,
+                                    store: store,
+                                    controller: controller
+                                )
+                            }
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    store.selectedBrowserItemID = nil
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                store.selectedBrowserItemID = nil
+        }
+        .contextMenu {
+            if let onCreateFolder {
+                Button {
+                    onCreateFolder()
+                } label: {
+                    Label("新建文件夹...", systemImage: "folder.badge.plus")
+                }
+            }
+            if let onCreateFile {
+                Button {
+                    onCreateFile()
+                } label: {
+                    Label("新建文件...", systemImage: "doc.badge.plus")
+                }
             }
         }
     }
@@ -386,6 +411,15 @@ private struct ItemContextMenu: View {
                     Label("移出当前分组", systemImage: "tray.and.arrow.up")
                 }
             }
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            QuickLookCoordinator.shared.closeIfVisible()
+            store.trashItem(at: item.url)
+        } label: {
+            Label("移到废纸篓", systemImage: "trash")
         }
     }
 }

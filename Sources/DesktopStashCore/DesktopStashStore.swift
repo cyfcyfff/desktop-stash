@@ -42,6 +42,12 @@ public final class DesktopStashStore: ObservableObject {
     @Published public var expandedSize: CodableSize? {
         didSet { saveState() }
     }
+    @Published public var isFlippedToBack: Bool {
+        didSet { saveState() }
+    }
+    @Published public var backCardProfile: BackCardProfile {
+        didSet { saveState() }
+    }
 
     // 界面浏览与交互状态（不持久化）
     @Published public var selectedGroupID: UUID? = nil {
@@ -63,6 +69,7 @@ public final class DesktopStashStore: ObservableObject {
     public let desktopURL: URL
     public let stateFileURL: URL
     public let cardMode: StashCardMode
+    public let assetManager: BackCardAssetManager
     private let manageSystemDesktopIcons: Bool
 
     private let searchMatcher = SearchMatcher()
@@ -80,6 +87,7 @@ public final class DesktopStashStore: ObservableObject {
         self.desktopURL = desktopURL.resolvingSymlinksInPath().standardizedFileURL
         self.stateFileURL = stateFileURL.standardizedFileURL
         self.cardMode = cardMode
+        self.assetManager = BackCardAssetManager(baseDirectoryURL: self.stateFileURL.deletingLastPathComponent())
         self.manageSystemDesktopIcons = (cardMode == .desktopCurated) ? manageSystemDesktopIcons : false
 
         let stateExistsOnDisk = FileManager.default.fileExists(atPath: self.stateFileURL.path)
@@ -100,6 +108,9 @@ public final class DesktopStashStore: ObservableObject {
         self.hotKey = loaded.hotKey
         self.collapsedOrigin = loaded.collapsedOrigin
         self.expandedSize = loaded.expandedSize
+        self.isFlippedToBack = loaded.isFlippedToBack ?? false
+        let fallbackTitle = cardMode == .desktopCurated ? "我的桌面空间" : self.desktopURL.lastPathComponent
+        self.backCardProfile = loaded.backCardProfile ?? BackCardProfile.defaultProfile(forTitle: fallbackTitle)
 
         // 首次启动创建默认状态文件，确保后续设置可见
         if !stateExistsOnDisk {
@@ -333,6 +344,142 @@ public final class DesktopStashStore: ObservableObject {
     public func updateHotKey(_ newHotKey: HotKeyConfig) {
         hotKey = newHotKey
         saveState()
+    }
+
+    // MARK: - 面板内新建文件 / 文件夹与安全移到废纸篓
+
+    /// 校验新建名称合法性（禁止路径分隔符及空白）
+    private static func sanitizeNewEntryName(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != ".",
+              trimmed != "..",
+              !trimmed.contains("/"),
+              !trimmed.contains(":") else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// 在当前目录创建新文件夹，并在顶层时自动归入指定虚拟分组
+    @discardableResult
+    public func createNewFolder(named rawName: String, inGroup targetGroupID: UUID? = nil) -> URL? {
+        guard let name = Self.sanitizeNewEntryName(rawName) else {
+            showToast("名称不能为空，且不能包含 / 或 :")
+            return nil
+        }
+
+        let dir = currentBrowsedDirectoryURL
+        let destination = dir.appendingPathComponent(name, isDirectory: true)
+        let fm = FileManager.default
+
+        if fm.fileExists(atPath: destination.path) {
+            showToast("「\(name)」已存在，请换一个名称")
+            return nil
+        }
+
+        do {
+            try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+            registerNewlyCreatedEntryIfTopLevel(
+                fileName: name,
+                isDirectory: true,
+                targetGroupID: targetGroupID
+            )
+            selectedBrowserItemID = destination.standardizedFileURL.path
+            showToast("已新建文件夹「\(name)」")
+            return destination
+        } catch {
+            showToast("新建文件夹失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 在当前目录创建新文件，并在顶层时自动归入指定虚拟分组
+    @discardableResult
+    public func createNewFile(named rawName: String, inGroup targetGroupID: UUID? = nil) -> URL? {
+        guard let name = Self.sanitizeNewEntryName(rawName) else {
+            showToast("文件名不能为空，且不能包含 / 或 :")
+            return nil
+        }
+
+        let dir = currentBrowsedDirectoryURL
+        let destination = dir.appendingPathComponent(name, isDirectory: false)
+        let fm = FileManager.default
+
+        if fm.fileExists(atPath: destination.path) {
+            showToast("「\(name)」已存在，请换一个名称")
+            return nil
+        }
+
+        guard fm.createFile(atPath: destination.path, contents: Data()) else {
+            showToast("新建文件失败，请检查目录写入权限")
+            return nil
+        }
+
+        registerNewlyCreatedEntryIfTopLevel(
+            fileName: name,
+            isDirectory: false,
+            targetGroupID: targetGroupID
+        )
+        selectedBrowserItemID = destination.standardizedFileURL.path
+        showToast("已新建文件「\(name)」")
+        return destination
+    }
+
+    /// 将文件或文件夹安全移至系统废纸篓（可在废纸篓放回原处）
+    @discardableResult
+    public func trashItem(at url: URL) -> Bool {
+        let standardized = url.standardizedFileURL
+        let name = standardized.lastPathComponent
+        let fm = FileManager.default
+
+        guard fm.fileExists(atPath: standardized.path) else {
+            reconcileWithDisk()
+            return false
+        }
+
+        do {
+            var trashedURL: NSURL?
+            try fm.trashItem(at: standardized, resultingItemURL: &trashedURL)
+            items.removeAll { $0.resolvedURL(in: desktopURL).standardizedFileURL == standardized }
+            if selectedBrowserItemID == standardized.path {
+                selectedBrowserItemID = nil
+            }
+            saveState()
+            refreshBrowserItems()
+            showToast("已将「\(name)」移到废纸篓")
+            return true
+        } catch {
+            showToast("移到废纸篓失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func registerNewlyCreatedEntryIfTopLevel(
+        fileName: String,
+        isDirectory: Bool,
+        targetGroupID: UUID?
+    ) {
+        if !isInSubdirectory {
+            let resolvedGroupID: UUID?
+            if let targetGroupID, groups.contains(where: { $0.id == targetGroupID }) {
+                resolvedGroupID = targetGroupID
+            } else if cardMode == .desktopCurated {
+                resolvedGroupID = defaultGroupIDForNewStash()
+            } else {
+                resolvedGroupID = nil
+            }
+
+            items.removeAll { $0.fileName == fileName }
+            items.append(StashedItem(
+                fileName: fileName,
+                groupID: resolvedGroupID,
+                stashedAt: Date(),
+                isDirectory: isDirectory
+            ))
+            saveState()
+        }
+        refreshBrowserItems()
     }
 
     // MARK: - 磁盘同步、自动收纳与批量整理扫描
@@ -618,6 +765,60 @@ public final class DesktopStashStore: ObservableObject {
         browserItems = result
     }
 
+    // MARK: - 背面名片管理与 3D 翻转状态
+
+    public func toggleFlipSide() {
+        isFlippedToBack.toggle()
+    }
+
+    public func updateBackCardProfile(_ profile: BackCardProfile) {
+        backCardProfile = profile
+    }
+
+    public func importBackCardImage(from sourceURL: URL, isAvatar: Bool) {
+        let prefix = isAvatar ? "avatar" : "bg"
+        let oldFile = isAvatar ? backCardProfile.avatarImageFileName : backCardProfile.backgroundImageFileName
+        do {
+            let savedFileName = try assetManager.importImage(from: sourceURL, prefix: prefix, replacing: oldFile)
+            var updated = backCardProfile
+            if isAvatar {
+                updated.avatarImageFileName = savedFileName
+                updated.showAvatar = true
+            } else {
+                updated.backgroundImageFileName = savedFileName
+                updated.backgroundStyle = .customImage
+            }
+            backCardProfile = updated
+            showToast(isAvatar ? "已更新名片头像" : "已更新名片背景图")
+        } catch {
+            showToast("导入图片失败，请检查文件权限")
+        }
+    }
+
+    public func clearBackCardImage(isAvatar: Bool) {
+        var updated = backCardProfile
+        if isAvatar {
+            assetManager.removeAsset(fileName: updated.avatarImageFileName)
+            updated.avatarImageFileName = nil
+        } else {
+            assetManager.removeAsset(fileName: updated.backgroundImageFileName)
+            updated.backgroundImageFileName = nil
+            if updated.backgroundStyle == .customImage {
+                updated.backgroundStyle = .frostedAccent
+            }
+        }
+        backCardProfile = updated
+    }
+
+    public func resolveBackCardAssetURL(fileName: String?) -> URL? {
+        assetManager.resolveAssetURL(fileName: fileName)
+    }
+
+    public func cleanupBackCardAssets() {
+        assetManager.removeAsset(fileName: backCardProfile.avatarImageFileName)
+        assetManager.removeAsset(fileName: backCardProfile.backgroundImageFileName)
+    }
+
     // MARK: - Toast 提示与持久化
 
     public func showToast(_ message: String, duration: TimeInterval = 2.6) {
@@ -657,7 +858,9 @@ public final class DesktopStashStore: ObservableObject {
             viewMode: viewMode,
             hotKey: hotKey,
             collapsedOrigin: collapsedOrigin,
-            expandedSize: expandedSize
+            expandedSize: expandedSize,
+            isFlippedToBack: isFlippedToBack,
+            backCardProfile: backCardProfile
         )
 
         do {

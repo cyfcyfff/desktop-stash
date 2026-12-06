@@ -249,6 +249,113 @@ public struct CodableSize: Codable, Equatable, Sendable {
     }
 }
 
+/// 背面名片背景类型
+public enum BackCardBackgroundStyle: String, Codable, CaseIterable, Sendable {
+    case frostedAccent
+    case presetGradient
+    case customImage
+
+    public var displayName: String {
+        switch self {
+        case .frostedAccent: return "通透毛玻璃"
+        case .presetGradient: return "精选渐变"
+        case .customImage: return "自定义图片"
+        }
+    }
+}
+
+/// 背面名片内置渐变风格预设
+public enum BackCardGradientPreset: String, Codable, CaseIterable, Sendable {
+    case aurora
+    case sunset
+    case emerald
+    case indigo
+    case slate
+    case rose
+
+    public var displayName: String {
+        switch self {
+        case .aurora: return "午夜极光"
+        case .sunset: return "暖日落霞"
+        case .emerald: return "森系青岚"
+        case .indigo: return "星云靛紫"
+        case .slate: return "极简石墨"
+        case .rose: return "樱粉晨光"
+        }
+    }
+}
+
+/// 背面名片底部可点击一键复制的标签胶囊
+public struct BackCardTag: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public var label: String
+    public var copyValue: String
+
+    public init(id: UUID = UUID(), label: String, copyValue: String = "") {
+        self.id = id
+        self.label = label
+        self.copyValue = copyValue
+    }
+
+    public var effectiveCopyText: String {
+        let trimmed = copyValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? label : trimmed
+    }
+}
+
+/// 每张桌面收纳卡片独立的背面名片自定义配置
+public struct BackCardProfile: Codable, Equatable, Sendable {
+    public var displayName: String
+    public var subtitle: String
+    public var bio: String
+    public var showAvatar: Bool
+    public var avatarImageFileName: String?
+    public var avatarSymbol: String
+    public var backgroundStyle: BackCardBackgroundStyle
+    public var gradientPreset: BackCardGradientPreset
+    public var backgroundImageFileName: String?
+    public var backgroundBlur: Double
+    public var backgroundDimming: Double
+    public var showClockAndDate: Bool
+    public var tags: [BackCardTag]
+
+    public init(
+        displayName: String = "我的桌面空间",
+        subtitle: String = "macOS 桌面整理与工作台",
+        bio: String = "保持桌面整洁，专注当下每一件事。",
+        showAvatar: Bool = true,
+        avatarImageFileName: String? = nil,
+        avatarSymbol: String = "sparkles",
+        backgroundStyle: BackCardBackgroundStyle = .frostedAccent,
+        gradientPreset: BackCardGradientPreset = .aurora,
+        backgroundImageFileName: String? = nil,
+        backgroundBlur: Double = 6,
+        backgroundDimming: Double = 0.28,
+        showClockAndDate: Bool = false,
+        tags: [BackCardTag] = []
+    ) {
+        self.displayName = displayName
+        self.subtitle = subtitle
+        self.bio = bio
+        self.showAvatar = showAvatar
+        self.avatarImageFileName = avatarImageFileName
+        self.avatarSymbol = avatarSymbol
+        self.backgroundStyle = backgroundStyle
+        self.gradientPreset = gradientPreset
+        self.backgroundImageFileName = backgroundImageFileName
+        self.backgroundBlur = backgroundBlur
+        self.backgroundDimming = backgroundDimming
+        self.showClockAndDate = showClockAndDate
+        self.tags = tags
+    }
+
+    public static func defaultProfile(forTitle title: String) -> BackCardProfile {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let display = cleanTitle.isEmpty ? "我的桌面空间" : cleanTitle
+        return BackCardProfile(displayName: display)
+    }
+}
+
 /// 持久化到 Application Support 的应用完整状态
 public struct AppPersistedState: Codable, Sendable {
     public var groups: [StashGroup]
@@ -263,6 +370,8 @@ public struct AppPersistedState: Codable, Sendable {
     public var hotKey: HotKeyConfig
     public var collapsedOrigin: CodablePoint?
     public var expandedSize: CodableSize?
+    public var isFlippedToBack: Bool?
+    public var backCardProfile: BackCardProfile?
 
     public init(
         groups: [StashGroup] = StashGroup.defaultGroups(),
@@ -276,7 +385,9 @@ public struct AppPersistedState: Codable, Sendable {
         viewMode: PanelViewMode = .grid,
         hotKey: HotKeyConfig = .defaultConfig,
         collapsedOrigin: CodablePoint? = nil,
-        expandedSize: CodableSize? = nil
+        expandedSize: CodableSize? = nil,
+        isFlippedToBack: Bool? = nil,
+        backCardProfile: BackCardProfile? = nil
     ) {
         self.groups = groups
         self.items = items
@@ -290,6 +401,8 @@ public struct AppPersistedState: Codable, Sendable {
         self.hotKey = hotKey
         self.collapsedOrigin = collapsedOrigin
         self.expandedSize = expandedSize
+        self.isFlippedToBack = isFlippedToBack
+        self.backCardProfile = backCardProfile
     }
 }
 

@@ -162,6 +162,7 @@ final class WorkspaceCoordinator: ObservableObject {
         let target = sessions[idx]
         guard target.windowController.cardDescriptor.mode == .directoryMirror else { return }
 
+        target.store.cleanupBackCardAssets()
         target.windowController.prepareForRemoval()
         sessions.remove(at: idx)
         _ = registry.removeCard(id: id)

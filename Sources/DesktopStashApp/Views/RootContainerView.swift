@@ -1,7 +1,7 @@
 import DesktopStashCore
 import SwiftUI
 
-/// 窗口根视图：在折叠小卡片与展开主面板间切换，并统一承载 Sheet 与 Toast 提示
+/// 窗口根视图：在折叠小卡片与 3D 双面翻转大面板间切换，并统一承载 Sheet 与 Toast 提示
 struct RootContainerView: View {
     @ObservedObject var store: DesktopStashStore
     @ObservedObject var controller: DesktopWindowController
@@ -10,8 +10,12 @@ struct RootContainerView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             if controller.isExpanded {
-                ExpandedPanelView(store: store, controller: controller)
-                    .transition(.opacity)
+                FlippableCardContainer(isFlipped: store.isFlippedToBack) {
+                    ExpandedPanelView(store: store, controller: controller)
+                } back: {
+                    BackProfileCardView(store: store, controller: controller)
+                }
+                .transition(.opacity)
             } else {
                 CollapsedCardView(store: store, controller: controller)
                     .transition(.opacity)
@@ -41,6 +45,9 @@ struct RootContainerView: View {
             SettingsSheet(store: store, controller: controller) { newConfig in
                 onHotKeyChanged?(newConfig)
             }
+        }
+        .sheet(isPresented: $controller.isBackCardEditorPresented) {
+            BackCardEditorSheet(store: store, controller: controller)
         }
     }
 }

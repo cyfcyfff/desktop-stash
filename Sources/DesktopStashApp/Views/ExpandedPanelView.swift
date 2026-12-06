@@ -12,6 +12,10 @@ struct ExpandedPanelView: View {
     @State private var newGroupName = ""
     @State private var renamingGroup: StashGroup? = nil
     @State private var renameGroupText = ""
+    @State private var isCreateFolderPresented = false
+    @State private var newFolderName = ""
+    @State private var isCreateFilePresented = false
+    @State private var newFileName = ""
 
     var body: some View {
         GeometryReader { proxy in
@@ -32,7 +36,18 @@ struct ExpandedPanelView: View {
                     navigationStrip
                     SubtleHairlineDivider()
 
-                    ItemCollectionView(store: store, controller: controller)
+                    ItemCollectionView(
+                        store: store,
+                        controller: controller,
+                        onCreateFolder: {
+                            newFolderName = ""
+                            isCreateFolderPresented = true
+                        },
+                        onCreateFile: {
+                            newFileName = "未命名.txt"
+                            isCreateFilePresented = true
+                        }
+                    )
                         .overlay(dropOverlayBanner, alignment: .bottom)
 
                     SubtleHairlineDivider()
@@ -107,6 +122,32 @@ struct ExpandedPanelView: View {
                 }
                 renamingGroup = nil
             }
+        }
+        .alert("新建文件夹", isPresented: $isCreateFolderPresented) {
+            TextField("例如：项目资料、论文草稿", text: $newFolderName)
+            Button("取消", role: .cancel) {
+                newFolderName = ""
+            }
+            Button("创建") {
+                let targetGroup = store.isInSubdirectory ? nil : store.selectedGroupID
+                store.createNewFolder(named: newFolderName, inGroup: targetGroup)
+                newFolderName = ""
+            }
+        } message: {
+            Text("将在「\(store.currentBrowsedDirectoryURL.lastPathComponent)」中创建真实文件夹，并自动归入当前分类。")
+        }
+        .alert("新建文件", isPresented: $isCreateFilePresented) {
+            TextField("例如：笔记.md、待办.txt", text: $newFileName)
+            Button("取消", role: .cancel) {
+                newFileName = ""
+            }
+            Button("创建") {
+                let targetGroup = store.isInSubdirectory ? nil : store.selectedGroupID
+                store.createNewFile(named: newFileName, inGroup: targetGroup)
+                newFileName = ""
+            }
+        } message: {
+            Text("将在「\(store.currentBrowsedDirectoryURL.lastPathComponent)」中创建真实文件，并自动归入当前分类。")
         }
     }
 
@@ -219,6 +260,14 @@ struct ExpandedPanelView: View {
                         ) {
                             controller.openInFinder(controller.cardDescriptor.directoryURL)
                         }
+                    }
+
+                    HeaderIconButton(
+                        systemName: "arrow.triangle.2.circlepath",
+                        isActive: false,
+                        helpText: "翻转查看背面名片 (⌘B)"
+                    ) {
+                        store.toggleFlipSide()
                     }
 
                     HeaderIconButton(
@@ -336,6 +385,38 @@ struct ExpandedPanelView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("排序方式：\(store.sortOrder.title)")
+
+            Menu {
+                Button {
+                    newFolderName = ""
+                    isCreateFolderPresented = true
+                } label: {
+                    Label("新建文件夹...", systemImage: "folder.badge.plus")
+                }
+
+                Button {
+                    newFileName = "未命名.txt"
+                    isCreateFilePresented = true
+                } label: {
+                    Label("新建文件...", systemImage: "doc.badge.plus")
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("新建文件或文件夹")
 
             ViewModeTogglePill(viewMode: $store.viewMode)
         }

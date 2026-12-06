@@ -269,7 +269,117 @@ func runAllTests() async throws {
     try assertTrue(!registry.removeCard(id: StashCardDescriptor.defaultDesktopCardID), "内置桌面主卡禁止删除")
     try assertTrue(fm.fileExists(atPath: customSubDir.path) && fm.fileExists(atPath: customDoc.path), "移除卡片后原目录及内部文件必须 100% 完好无损")
 
-    print("✅ DesktopStashVerify: ALL 11 CORE TEST SUITES PASSED")
+    // MARK: - Test 12: 背面名片持久化、旧版 JSON 向下兼容与资源拷贝清理
+    let legacyBackStateURL = sandboxRoot.appendingPathComponent("legacy-back-state.json")
+    let legacyBackCardJSON = """
+    {
+      "autoStashFiles": false,
+      "autoStashFolders": false,
+      "groups": [],
+      "hotKey": { "keyCode": 49, "modifiers": 2048 },
+      "isPinned": false,
+      "isTemporaryReveal": false,
+      "items": [],
+      "sortOrder": "nameAsc",
+      "viewMode": "grid",
+      "whitelistedNames": []
+    }
+    """
+    try legacyBackCardJSON.write(to: legacyBackStateURL, atomically: true, encoding: .utf8)
+
+    let backCardStore = DesktopStashStore(
+        desktopURL: fakeDesktop,
+        stateFileURL: legacyBackStateURL,
+        manageSystemDesktopIcons: false,
+        enableWatcher: false
+    )
+    try assertTrue(!backCardStore.isFlippedToBack, "旧版 state.json 解码后默认应在正面")
+    try assertEqual(backCardStore.backCardProfile.displayName, "我的桌面空间", "旧版 state.json 缺失背面配置时应自动初始化默认名片名称")
+
+    // 更新名片内容、标签并翻到背面
+    var customProfile = backCardStore.backCardProfile
+    customProfile.displayName = "Dr. ZJJ"
+    customProfile.subtitle = "AI Systems & Research"
+    customProfile.bio = "Less noise, more signal."
+    customProfile.backgroundStyle = BackCardBackgroundStyle.presetGradient
+    customProfile.gradientPreset = BackCardGradientPreset.emerald
+    customProfile.showClockAndDate = true
+    customProfile.tags = [
+        BackCardTag(label: "Email", copyValue: "zjj@example.edu"),
+        BackCardTag(label: "GitHub", copyValue: "github.com/cyfcyfff")
+    ]
+    backCardStore.updateBackCardProfile(customProfile)
+    backCardStore.toggleFlipSide()
+    try assertTrue(backCardStore.isFlippedToBack, "toggleFlipSide 应翻转至背面")
+
+    // 测试图片导入、替换自动删旧文件与卡片清理不碰原图
+    let srcAvatar1 = sandboxRoot.appendingPathComponent("source-avatar-1.png")
+    let srcAvatar2 = sandboxRoot.appendingPathComponent("source-avatar-2.png")
+    let srcBg = sandboxRoot.appendingPathComponent("source-bg.jpg")
+    try Data("fake-png-1".utf8).write(to: srcAvatar1)
+    try Data("fake-png-2".utf8).write(to: srcAvatar2)
+    try Data("fake-jpg-bg".utf8).write(to: srcBg)
+
+    backCardStore.importBackCardImage(from: srcAvatar1, isAvatar: true)
+    let firstAvatarName = backCardStore.backCardProfile.avatarImageFileName
+    let firstAvatarURL = backCardStore.resolveBackCardAssetURL(fileName: firstAvatarName)
+    try assertTrue(firstAvatarURL != nil, "导入头像后应能在 assets 目录解析到拷贝文件")
+
+    // 替换头像应清理旧拷贝
+    backCardStore.importBackCardImage(from: srcAvatar2, isAvatar: true)
+    let secondAvatarName = backCardStore.backCardProfile.avatarImageFileName
+    try assertTrue(secondAvatarName != nil && secondAvatarName != firstAvatarName, "替换头像应生成新文件名")
+    try assertTrue(backCardStore.resolveBackCardAssetURL(fileName: firstAvatarName) == nil, "替换头像后旧拷贝应被自动清理")
+    try assertTrue(backCardStore.resolveBackCardAssetURL(fileName: secondAvatarName) != nil, "新头像拷贝应存在")
+
+    // 导入背景图应自动切换到 customImage 模式
+    backCardStore.importBackCardImage(from: srcBg, isAvatar: false)
+    let savedBgName = backCardStore.backCardProfile.backgroundImageFileName
+    try assertEqual(backCardStore.backCardProfile.backgroundStyle, BackCardBackgroundStyle.customImage, "导入背景图应自动切换背景类型为 customImage")
+    try assertTrue(backCardStore.resolveBackCardAssetURL(fileName: savedBgName) != nil, "导入的背景图拷贝应存在")
+
+    // 重新从磁盘加载，验证完整持久化
+    let reloadedBackStore = DesktopStashStore(
+        desktopURL: fakeDesktop,
+        stateFileURL: legacyBackStateURL,
+        manageSystemDesktopIcons: false,
+        enableWatcher: false
+    )
+    try assertTrue(reloadedBackStore.isFlippedToBack, "重载后应保留翻转到背面的状态")
+    try assertEqual(reloadedBackStore.backCardProfile.displayName, "Dr. ZJJ", "重载后应保留自定义名片标题")
+    try assertEqual(reloadedBackStore.backCardProfile.tags.count, 2, "重载后应保留底部自定义标签")
+    try assertEqual(reloadedBackStore.backCardProfile.backgroundStyle, BackCardBackgroundStyle.customImage, "重载后应保留自定义背景图模式")
+    try assertEqual(reloadedBackStore.backCardProfile.avatarImageFileName, secondAvatarName, "重载后应保留头像资源文件名")
+    try assertEqual(reloadedBackStore.backCardProfile.backgroundImageFileName, savedBgName, "重载后应保留背景图资源文件名")
+
+    // 清理卡片资源仅删除 assets 拷贝，绝不影响用户原文件
+    reloadedBackStore.cleanupBackCardAssets()
+    try assertTrue(reloadedBackStore.resolveBackCardAssetURL(fileName: secondAvatarName) == nil, "cleanupBackCardAssets 应删除头像拷贝")
+    try assertTrue(reloadedBackStore.resolveBackCardAssetURL(fileName: savedBgName) == nil, "cleanupBackCardAssets 应删除背景图拷贝")
+    try assertTrue(fm.fileExists(atPath: srcAvatar1.path) && fm.fileExists(atPath: srcAvatar2.path) && fm.fileExists(atPath: srcBg.path), "清理卡片资源绝不得删除用户原图")
+
+    // MARK: - Test 13: 面板内新建文件 / 文件夹（自动归入分组、防非法/重名）与安全移到废纸篓
+    let newEntryGroup = reloadedBackStore.createGroup(name: "新建测试组")!
+    let newFolderURL = reloadedBackStore.createNewFolder(named: "新建测试目录", inGroup: newEntryGroup.id)
+    try assertTrue(newFolderURL != nil && fm.fileExists(atPath: newFolderURL!.path), "应在目标目录创建真实文件夹")
+    try assertTrue(reloadedBackStore.items.contains(where: { $0.fileName == "新建测试目录" && $0.groupID == newEntryGroup.id }), "新建文件夹应自动归入指定虚拟分组")
+
+    let newFileURL = reloadedBackStore.createNewFile(named: "随手记.md", inGroup: newEntryGroup.id)
+    try assertTrue(newFileURL != nil && fm.fileExists(atPath: newFileURL!.path), "应在目标目录创建真实文件")
+    try assertTrue(reloadedBackStore.items.contains(where: { $0.fileName == "随手记.md" && $0.groupID == newEntryGroup.id }), "新建文件应自动归入指定虚拟分组")
+
+    // 非法名称与重名拦截
+    try assertTrue(reloadedBackStore.createNewFile(named: "bad/name.txt") == nil, "包含斜杠的非法文件名必须被拦截")
+    try assertTrue(reloadedBackStore.createNewFolder(named: "新建测试目录") == nil, "重名文件夹必须被拦截")
+
+    // 安全移到废纸篓并同步移除索引
+    let trashedFile = reloadedBackStore.trashItem(at: newFileURL!)
+    let trashedFolder = reloadedBackStore.trashItem(at: newFolderURL!)
+    try assertTrue(trashedFile && !fm.fileExists(atPath: newFileURL!.path), "trashItem 应将新建文件移出目标目录")
+    try assertTrue(trashedFolder && !fm.fileExists(atPath: newFolderURL!.path), "trashItem 应将新建文件夹移出目标目录")
+    try assertTrue(!reloadedBackStore.items.contains(where: { $0.fileName == "随手记.md" || $0.fileName == "新建测试目录" }), "移到废纸篓后应同步从索引中移除")
+
+    print("✅ DesktopStashVerify: ALL 13 CORE TEST SUITES PASSED")
 }
 
 Task { @MainActor in

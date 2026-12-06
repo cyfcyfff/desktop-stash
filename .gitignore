@@ -5,3 +5,5 @@ temp/
 *.dmg
 xcuserdata/
 .swiftpm/
+promo/node_modules/
+promo/out/

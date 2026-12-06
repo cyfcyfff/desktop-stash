@@ -23,35 +23,55 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
-        nsView.wantsLayer = true
-        nsView.layer?.cornerRadius = cornerRadius
-        nsView.layer?.cornerCurve = .continuous
-        nsView.layer?.masksToBounds = true
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.state != state {
+            nsView.state = state
+        }
+        if !nsView.wantsLayer {
+            nsView.wantsLayer = true
+        }
+        if let layer = nsView.layer {
+            if layer.cornerRadius != cornerRadius {
+                layer.cornerRadius = cornerRadius
+            }
+            if layer.cornerCurve != .continuous {
+                layer.cornerCurve = .continuous
+            }
+            if !layer.masksToBounds {
+                layer.masksToBounds = true
+            }
+        }
     }
 }
 
-/// 纯 AppKit 事件处理的拖拽移动/点击识别视图：移动距离 < 4pt 触发点击，>= 4pt 平移窗口
+/// 纯 AppKit 事件处理的拖拽移动/单击/双击识别视图：移动距离 < 4pt 触发点击，>= 4pt 平移窗口
 struct WindowDragClickArea: NSViewRepresentable {
     var onTap: (() -> Void)?
+    var onDoubleClick: (() -> Void)? = nil
     var onDragEnded: (() -> Void)?
 
     func makeNSView(context: Context) -> DragClickNSView {
         let view = DragClickNSView()
         view.onTap = onTap
+        view.onDoubleClick = onDoubleClick
         view.onDragEnded = onDragEnded
         return view
     }
 
     func updateNSView(_ nsView: DragClickNSView, context: Context) {
         nsView.onTap = onTap
+        nsView.onDoubleClick = onDoubleClick
         nsView.onDragEnded = onDragEnded
     }
 
     final class DragClickNSView: NSView {
         var onTap: (() -> Void)?
+        var onDoubleClick: (() -> Void)?
         var onDragEnded: (() -> Void)?
 
         private var initialMouseLocation: NSPoint = .zero
@@ -90,7 +110,9 @@ struct WindowDragClickArea: NSViewRepresentable {
         override func mouseUp(with event: NSEvent) {
             if didDrag {
                 onDragEnded?()
-            } else {
+            } else if event.clickCount == 2, let onDoubleClick {
+                onDoubleClick()
+            } else if event.clickCount == 1 {
                 onTap?()
             }
         }

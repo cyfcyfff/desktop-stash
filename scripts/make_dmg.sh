@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="桌面收纳"
-VERSION="1.0.0"
+VERSION="1.1.0"
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
 OUT="$ROOT_DIR/dist/DesktopStash-${VERSION}-arm64.dmg"
 STAGING="$(mktemp -d)"
